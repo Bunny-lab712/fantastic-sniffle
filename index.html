@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Robotsav Login Helper</title>
+<meta name="claude:search" content="A private checklist for logging students into the Robotsav quiz site one by one. Lists each student's name, mobile number and password with one-tap copy buttons and a completed checkbox per row, plus a running progress count. Resembles a to-do list or roster app." />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  :root{
+    --bg:#f5f6f8; --card:#ffffff; --text:#1c1f24; --muted:#6b7280;
+    --border:#e3e5e9; --accent:#d2691e; --accent-text:#ffffff;
+    --done-bg:#eaf7ee; --done-border:#b7e4c7; --copied:#2e9e5b;
+    color-scheme: light dark;
+    box-sizing:border-box;
+    padding-top:env(safe-area-inset-top,0px);
+    padding-bottom:env(safe-area-inset-bottom,0px);
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#15171a; --card:#1f2227; --text:#eef0f2; --muted:#9aa1ab;
+      --border:#2b2f35; --accent:#e08a4c; --accent-text:#1c1f24;
+      --done-bg:#163424; --done-border:#2b5e3f; --copied:#4fd184;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#15171a; --card:#1f2227; --text:#eef0f2; --muted:#9aa1ab;
+    --border:#2b2f35; --accent:#e08a4c; --accent-text:#1c1f24;
+    --done-bg:#163424; --done-border:#2b5e3f; --copied:#4fd184;
+  }
+  html{scroll-padding-top:env(safe-area-inset-top,0px);}
+  *{box-sizing:border-box;}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+  }
+  header{
+    position:sticky; top:0; z-index:5;
+    padding:14px 16px calc(14px + env(safe-area-inset-top,0px));
+    margin-top:calc(-1 * env(safe-area-inset-top,0px));
+    background:var(--card); border-bottom:1px solid var(--border);
+  }
+  h1{font-size:17px; margin:0 0 4px;}
+  #progress{font-size:13px; color:var(--muted);}
+  #bar{height:6px; border-radius:4px; background:var(--border); margin-top:8px; overflow:hidden;}
+  #barFill{height:100%; background:var(--accent); width:0%; transition:width .2s;}
+  main{max-width:640px; margin:0 auto; padding:12px;}
+  .card{
+    background:var(--card); border:1px solid var(--border); border-radius:12px;
+    padding:12px 14px; margin-bottom:10px; transition:background .15s,border-color .15s;
+  }
+  .card.done{background:var(--done-bg); border-color:var(--done-border);}
+  .name{font-weight:600; font-size:15px; margin-bottom:8px;}
+  .row{display:flex; align-items:center; gap:8px; margin-bottom:6px;}
+  .label{width:60px; flex-shrink:0; font-size:12px; color:var(--muted);}
+  .val{font-family:ui-monospace,Menlo,Consolas,monospace; font-size:15px; letter-spacing:.3px; flex:1; overflow-x:auto; white-space:nowrap;}
+  button.copy{
+    flex-shrink:0; border:1px solid var(--border); background:transparent; color:var(--text);
+    border-radius:8px; padding:6px 10px; font-size:12px; cursor:pointer;
+  }
+  button.copy.copied{border-color:var(--copied); color:var(--copied); font-weight:600;}
+  .done-row{display:flex; align-items:center; gap:8px; margin-top:8px; padding-top:8px; border-top:1px solid var(--border);}
+  .done-row input{width:18px; height:18px;}
+  .done-row label{font-size:13px; color:var(--muted); cursor:pointer;}
+  .card.done .done-row label{color:var(--copied); font-weight:600;}
+  .uploadBar{display:flex; align-items:center; gap:10px; margin-top:10px; flex-wrap:wrap;}
+  .uploadBtn{
+    border:1px solid var(--border); background:var(--accent); color:var(--accent-text);
+    border-radius:8px; padding:7px 12px; font-size:13px; cursor:pointer; font-weight:600;
+  }
+  #fileInput{display:none;}
+  #uploadMsg{font-size:12px; color:var(--muted);}
+  #empty{color:var(--muted); font-size:14px; padding:24px 4px; text-align:center;}
+</style>
+</head>
+<body>
+<header>
+  <h1>Robotsav Login Helper</h1>
+  <div id="progress">0 of 0 completed</div>
+  <div id="bar"><div id="barFill"></div></div>
+  <div class="uploadBar">
+    <label class="uploadBtn" for="fileInput">Upload CSV / Excel</label>
+    <input type="file" id="fileInput" accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" />
+    <span id="uploadMsg">Needs a name column and a mobile/phone column. Stored only in this browser.</span>
+  </div>
+</header>
+<main id="list"></main>
+
+<script>
+const STUDENTS_KEY = "robotsav-login-helper-students";
+const DONE_KEY = "robotsav-login-helper-done";
+
+function loadStudents(){
+  try{
+    const raw = localStorage.getItem(STUDENTS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  }catch(e){ return []; }
+}
+function saveStudents(list){
+  try{ localStorage.setItem(STUDENTS_KEY, JSON.stringify(list)); }catch(e){}
+}
+function loadDone(){
+  try{
+    const raw = localStorage.getItem(DONE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  }catch(e){ return {}; }
+}
+function saveDone(done){
+  try{ localStorage.setItem(DONE_KEY, JSON.stringify(done)); }catch(e){}
+}
+
+let STUDENTS = loadStudents();
+
+// Parses a CSV with quoted-field support ("a,b" style cells).
+function parseCSV(text){
+  const rows = [];
+  let row = [], cell = "", inQuotes = false;
+  for(let i = 0; i < text.length; i++){
+    const c = text[i], next = text[i+1];
+    if(inQuotes){
+      if(c === '"' && next === '"'){ cell += '"'; i++; }
+      else if(c === '"'){ inQuotes = false; }
+      else cell += c;
+    }else{
+      if(c === '"') inQuotes = true;
+      else if(c === ','){ row.push(cell); cell = ""; }
+      else if(c === '\n' || c === '\r'){
+        if(c === '\r' && next === '\n') i++;
+        row.push(cell); cell = "";
+        if(row.some(v => v.trim() !== "")) rows.push(row);
+        row = [];
+      }else cell += c;
+    }
+  }
+  if(cell !== "" || row.length){ row.push(cell); rows.push(row); }
+  if(!rows.length) return [];
+  const headers = rows[0].map(h => h.trim().toLowerCase());
+  return rows.slice(1).map(r => {
+    const obj = {};
+    headers.forEach((h, idx) => obj[h] = (r[idx] || "").trim());
+    return obj;
+  });
+}
+
+function cleanMobile(raw){
+  let digits = (raw || "").replace(/\D/g, "");
+  if(digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
+  return digits.length === 10 ? digits : null;
+}
+
+function namePart(name){
+  const clean = (name || "").trim();
+  if(!clean) return "xxxx";
+  if(clean.length >= 4) return clean.slice(0, 4).toLowerCase();
+  return (clean.repeat(4)).slice(0, 4).toLowerCase();
+}
+
+function findCol(headers, patterns){
+  return headers.find(h => patterns.some(p => h.includes(p)));
+}
+
+function buildStudents(rows){
+  if(!rows.length) return {list: [], skipped: 0};
+  const headers = Object.keys(rows[0]);
+  const mobileCol = findCol(headers, ["mobile", "phone", "contact"]);
+  const passCol = findCol(headers, ["password"]);
+  const fullNameCol = headers.find(h => h === "name");
+  const firstCol = findCol(headers, ["first"]);
+  const lastCol = findCol(headers, ["last"]);
+  const list = [];
+  let skipped = 0;
+  rows.forEach(r => {
+    const mobile = mobileCol ? cleanMobile(r[mobileCol]) : null;
+    if(!mobile){ skipped++; return; }
+    let name, first;
+    if(fullNameCol && r[fullNameCol]){
+      name = r[fullNameCol];
+      first = name.split(/\s+/)[0];
+    }else{
+      first = firstCol ? r[firstCol] : "";
+      const last = lastCol ? r[lastCol] : "";
+      name = [first, last].filter(Boolean).join(" ") || mobile;
+    }
+    const password = passCol && r[passCol] ? r[passCol] : (namePart(first) + mobile.slice(-4));
+    list.push({name, mobile, password});
+  });
+  return {list, skipped};
+}
+
+// SheetJS gives original header casing and may read numeric cells (like phone
+// numbers) as JS numbers rather than strings; normalize both before buildStudents().
+function normalizeRows(rawRows){
+  return rawRows.map(r => {
+    const obj = {};
+    Object.keys(r).forEach(k => { obj[k.trim().toLowerCase()] = String(r[k]).trim(); });
+    return obj;
+  });
+}
+
+function finishUpload(rows){
+  const {list, skipped} = buildStudents(rows);
+  STUDENTS = list;
+  saveStudents(STUDENTS);
+  done = {};
+  saveDone(done);
+  document.getElementById("uploadMsg").textContent =
+    "Loaded " + list.length + " student" + (list.length === 1 ? "" : "s") +
+    (skipped ? " (" + skipped + " row" + (skipped === 1 ? "" : "s") + " skipped, no valid mobile number)" : "") + ".";
+  render();
+}
+
+document.getElementById("fileInput").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  if(!file) return;
+  const ext = file.name.split(".").pop().toLowerCase();
+  const reader = new FileReader();
+  if(ext === "xlsx" || ext === "xls"){
+    reader.onload = () => {
+      const wb = XLSX.read(new Uint8Array(reader.result), {type: "array"});
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      finishUpload(normalizeRows(XLSX.utils.sheet_to_json(sheet, {defval: ""})));
+    };
+    reader.readAsArrayBuffer(file);
+  }else if(ext === "csv"){
+    reader.onload = () => finishUpload(parseCSV(String(reader.result)));
+    reader.readAsText(file);
+  }else{
+    document.getElementById("uploadMsg").textContent = "Please upload a .csv or .xlsx file.";
+  }
+});
+
+let done = loadDone();
+
+function updateProgress(){
+  const total = STUDENTS.length;
+  const count = STUDENTS.filter(s => done[s.mobile]).length;
+  document.getElementById("progress").textContent = count + " of " + total + " completed";
+  document.getElementById("barFill").style.width = (total ? (count/total*100) : 0) + "%";
+}
+
+async function copyText(text, btn){
+  let ok = false;
+  try{
+    await navigator.clipboard.writeText(text);
+    ok = true;
+  }catch(e){
+    try{
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      ok = true;
+    }catch(e2){ ok = false; }
+  }
+  if(ok){
+    const original = btn.textContent;
+    btn.textContent = "Copied!";
+    btn.classList.add("copied");
+    setTimeout(() => { btn.textContent = original; btn.classList.remove("copied"); }, 1200);
+  }else{
+    btn.textContent = "Couldn't copy";
+    setTimeout(() => { btn.textContent = "Copy"; }, 1200);
+  }
+}
+
+function render(){
+  const list = document.getElementById("list");
+  list.innerHTML = "";
+  if(!STUDENTS.length){
+    const empty = document.createElement("div");
+    empty.id = "empty";
+    empty.textContent = "No students loaded yet. Upload a CSV above to get started.";
+    list.appendChild(empty);
+    updateProgress();
+    return;
+  }
+  STUDENTS.forEach((s, i) => {
+    const card = document.createElement("div");
+    card.className = "card" + (done[s.mobile] ? " done" : "");
+
+    const name = document.createElement("div");
+    name.className = "name";
+    name.textContent = (i+1) + ". " + s.name;
+    card.appendChild(name);
+
+    [["Mobile", s.mobile], ["Password", s.password]].forEach(([label, value]) => {
+      const row = document.createElement("div");
+      row.className = "row";
+      const l = document.createElement("div");
+      l.className = "label"; l.textContent = label;
+      const v = document.createElement("div");
+      v.className = "val"; v.textContent = value;
+      const btn = document.createElement("button");
+      btn.className = "copy"; btn.type = "button"; btn.textContent = "Copy";
+      btn.addEventListener("click", () => copyText(value, btn));
+      row.appendChild(l); row.appendChild(v); row.appendChild(btn);
+      card.appendChild(row);
+    });
+
+    const doneRow = document.createElement("div");
+    doneRow.className = "done-row";
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.id = "done-" + s.mobile;
+    cb.checked = !!done[s.mobile];
+    cb.addEventListener("change", () => {
+      if(cb.checked) done[s.mobile] = true; else delete done[s.mobile];
+      saveDone(done);
+      card.classList.toggle("done", cb.checked);
+      label.textContent = cb.checked ? "Completed" : "Mark completed";
+      updateProgress();
+    });
+    const label = document.createElement("label");
+    label.htmlFor = cb.id;
+    label.textContent = cb.checked ? "Completed" : "Mark completed";
+    doneRow.appendChild(cb); doneRow.appendChild(label);
+    card.appendChild(doneRow);
+
+    list.appendChild(card);
+  });
+  updateProgress();
+}
+
+render();
+</script>
+</body>
+</html>
